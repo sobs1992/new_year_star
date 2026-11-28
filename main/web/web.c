@@ -10,6 +10,7 @@
 #include "airplay.h"
 #include "spotify.h"
 #include "dns_server.h"
+#include "egg.h"
 #include "player.h"
 #include "stream.h"
 #include "sensor.h"
@@ -28,6 +29,8 @@ extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
 extern const char system_html_start[] asm("_binary_system_html_start");
 extern const char system_html_end[] asm("_binary_system_html_end");
+extern const char egg_html_start[] asm("_binary_egg_html_start");
+extern const char egg_html_end[] asm("_binary_egg_html_end");
 
 static const char *TAG = "web";
 
@@ -43,6 +46,14 @@ static esp_err_t system_page_get(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, system_html_start, system_html_end - system_html_start);
+}
+
+/* The easter egg's page: linked from nowhere, so the one it is for does not find it */
+static esp_err_t egg_page_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, egg_html_start, egg_html_end - egg_html_start);
 }
 
 static esp_err_t send_json(httpd_req_t *req, const char *status, const char *json)
@@ -343,6 +354,39 @@ static esp_err_t system_get(httpd_req_t *req)
     return ret;
 }
 
+/* GET /api/egg: the egg's settings with their limits, and what it sees now */
+static esp_err_t egg_get(httpd_req_t *req)
+{
+    cJSON *root = cJSON_CreateObject();
+    settings_egg_json(root);
+    egg_status_json(cJSON_AddObjectToObject(root, "status"));
+    return send_cjson(req, "200 OK", root);
+}
+
+/* POST /api/egg: all the egg's settings, as GET has them in "settings" */
+static esp_err_t egg_post(httpd_req_t *req)
+{
+    char *body = read_body(req);
+    if (body == NULL) {
+        return send_error(req, "400 Bad Request", "Bad request body");
+    }
+    char err[96];
+    esp_err_t ret = settings_egg_from_json(body, err, sizeof(err));
+    free(body);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Egg settings rejected: %s", err);
+        return send_error(req, "400 Bad Request", err);
+    }
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+/* POST /api/egg/knock: knock at the next quiet moment, to try the sound */
+static esp_err_t egg_knock_post(httpd_req_t *req)
+{
+    egg_test();
+    return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
 /* Any unknown URL (phone connectivity checks included) goes to the settings page */
 static esp_err_t redirect_to_portal(httpd_req_t *req, httpd_err_code_t err)
 {
@@ -359,7 +403,7 @@ static httpd_handle_t http_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_open_sockets = 16;
-    cfg.max_uri_handlers = 24; /* 12 here, DLNA 4, Spotify 2 */
+    cfg.max_uri_handlers = 24; /* 16 here, DLNA 4, Spotify 2 */
     cfg.uri_match_fn = httpd_uri_match_wildcard; /* /dlna/... handlers */
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -380,6 +424,10 @@ static httpd_handle_t http_start(void)
         { .uri = "/api/wifi/scan", .method = HTTP_GET, .handler = wifi_scan_get },
         { .uri = "/system", .method = HTTP_GET, .handler = system_page_get },
         { .uri = "/api/system", .method = HTTP_GET, .handler = system_get },
+        { .uri = "/easter-egg", .method = HTTP_GET, .handler = egg_page_get },
+        { .uri = "/api/egg", .method = HTTP_GET, .handler = egg_get },
+        { .uri = "/api/egg", .method = HTTP_POST, .handler = egg_post },
+        { .uri = "/api/egg/knock", .method = HTTP_POST, .handler = egg_knock_post },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &uris[i]));

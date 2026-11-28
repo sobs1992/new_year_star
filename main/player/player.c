@@ -17,6 +17,8 @@
 #include "airplay.h"
 #include "board.h"
 #include "dlna.h"
+#include "egg.h"
+#include "esp_random.h"
 #include "led_music.h"
 #include "player.h"
 #include "stream.h"
@@ -359,10 +361,123 @@ static const cast_t *cast_of(source_t source)
     return NULL;
 }
 
+/* ---- Easter egg: knocks at a quiet moment (egg.c decides when) ---- */
+
+#define KNOCK_BLOCK  512 /* frames of silence per write: a cast is checked for between them */
+
+static int16_t *cast_pcm; /* defined with the casts below; the knocks borrow it */
+
+static uint32_t random_between(uint32_t lo, uint32_t hi)
+{
+    return lo + esp_random() % (hi - lo + 1);
+}
+
+/* false when a phone starts casting: the egg gives way at once */
+static bool knock_silence(uint32_t ms)
+{
+    int16_t *block = cast_pcm; /* no cast plays now */
+    memset(block, 0, KNOCK_BLOCK * sizeof(int16_t));
+    for (uint32_t left = (uint64_t)ms * i2s_rate / 1000; left > 0;) {
+        if (cast_of(wanted_source())) {
+            return false;
+        }
+        uint32_t n = left < KNOCK_BLOCK ? left : KNOCK_BLOCK;
+        play_pcm(block, n * sizeof(int16_t), 100, 1);
+        left -= n;
+    }
+    return true;
+}
+
+/* An embedded MP3 as an audio_source_t, like file_source_t for the tracks */
+typedef struct {
+    audio_source_t base;
+    const egg_clip_t *clip;
+    size_t pos;
+    int volume;
+    bool interrupted;
+} knock_source_t;
+
+static size_t knock_read(audio_source_t *src, uint8_t *buf, size_t len)
+{
+    knock_source_t *k = (knock_source_t *)src;
+    size_t n = k->clip->size - k->pos < len ? k->clip->size - k->pos : len;
+    memcpy(buf, k->clip->mp3 + k->pos, n);
+    k->pos += n;
+    return n;
+}
+
+static int knock_volume(audio_source_t *src)
+{
+    knock_source_t *k = (knock_source_t *)src;
+    if (cast_of(wanted_source())) {
+        k->interrupted = true;
+        return -1;
+    }
+    return k->volume;
+}
+
+static bool knock_clip(const egg_clip_t *c, int volume)
+{
+    knock_source_t k = {
+        .base = { .type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3, .read = knock_read, .volume = knock_volume },
+        .clip = c,
+        .volume = volume,
+    };
+    decode(&k.base);
+    return !k.interrupted;
+}
+
+/* Lights out, two or three series of knocks with uneven pauses, as if someone waits to be
+ * let in, a moment of silence, lights back. Each sound is a whole series; with two they take
+ * turns. About 15-20 s. */
+static void play_knocks(void)
+{
+    egg_clip_t clips[EGG_CLIPS];
+    size_t count = 0;
+    for (size_t i = 0; i < EGG_CLIPS; i++) {
+        count += egg_clip(i, &clips[count]);
+    }
+    if (count == 0) {
+        ESP_LOGE(TAG, "Easter egg: no sound in the firmware");
+        return;
+    }
+    egg_settings_t cfg;
+    settings_get_egg(&cfg);
+    ESP_LOGI(TAG, "Easter egg: knocking");
+
+    led_music_override(0x000000);
+    i2s_start(i2s_rate ? i2s_rate : 44100); /* the channel may not exist yet */
+    bool on = knock_silence(random_between(1200, 2000));
+    int series = 2 + esp_random() % 2;
+    size_t first = esp_random() % count;
+    for (int s = 0; s < series && on; s++) {
+        /* Each series a little louder or softer: a recording repeated as is sounds mechanical */
+        on = knock_clip(&clips[(first + s) % count], cfg.volume * random_between(85, 115) / 100);
+        if (on && s + 1 < series) {
+            on = knock_silence(random_between(2500, 5000));
+        }
+    }
+    if (on) {
+        knock_silence(2500);
+    }
+    led_music_override(LED_MUSIC_NO_OVERRIDE);
+}
+
+/* Called wherever the player is quiet anyway; true when it knocked */
+static bool knock_if_due(void)
+{
+    if (!egg_take()) {
+        return false;
+    }
+    play_knocks();
+    return true;
+}
+
 /* vTaskDelay that ends early when the source loses the speaker */
 static void pause_while(uint32_t ms, source_t source)
 {
     for (uint32_t waited = 0; waited < ms && wanted_source() == source; waited += TRIGGER_POLL_MS) {
+        knock_if_due();
         vTaskDelay(pdMS_TO_TICKS(ms - waited < TRIGGER_POLL_MS ? ms - waited : TRIGGER_POLL_MS));
     }
 }
@@ -756,6 +871,7 @@ static void wait_for_trigger(bool first_cycle, TickType_t cycle_end)
                 set_status(PLAYER_STOPPED, NULL);
             }
             waiting = false;
+            knock_if_due();
             vTaskDelay(pdMS_TO_TICKS(TRIGGER_POLL_MS));
             continue;
         }
@@ -780,6 +896,12 @@ static void wait_for_trigger(bool first_cycle, TickType_t cycle_end)
             ESP_LOGI(TAG, "Waiting for the sensor");
             set_status(PLAYER_WAITING, NULL);
             waiting = true;
+        }
+        if (knock_if_due()) {
+            /* Counts as a cycle: whoever made it knock is still there, and music right after
+             * the knocks would spoil them. The sensor cooldown starts over. */
+            cycle_end = xTaskGetTickCount();
+            first_cycle = false;
         }
         vTaskDelay(pdMS_TO_TICKS(TRIGGER_POLL_MS));
     }
@@ -833,6 +955,7 @@ static void player_task(void *arg)
         cycle_end = xTaskGetTickCount();
         if (!played && running) {
             set_status(PLAYER_IDLE, NULL);
+            knock_if_due();
             vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
         }
     }

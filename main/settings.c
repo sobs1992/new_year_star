@@ -33,6 +33,7 @@ typedef struct {
     playlist_settings_t playlist;
     radio_settings_t radio;
     cast_settings_t cast;
+    egg_settings_t egg;
 } all_settings_t;
 
 static SemaphoreHandle_t lock;
@@ -166,11 +167,35 @@ static const field_t ROOT_FIELDS[] = {
     F_ENUM(all_settings_t, mode, MODE_NAMES, PLAYER_MODE_PLAYLIST, .optional = true),
 };
 
+/* Plus the time zone, see parse_egg() */
+static const field_t EGG_FIELDS[] = {
+    F_BOOL(egg_settings_t, enabled, true),
+    F_INT(egg_settings_t, start_hour, 0, 23, 20),
+    F_INT(egg_settings_t, end_hour, 0, 23, 23),
+    F_INT(egg_settings_t, present_s, 1, 600, 10),
+    F_INT(egg_settings_t, max_cm, 30, 600, 200),
+    F_INT(egg_settings_t, chance, 1, 100, 33),
+    F_INT(egg_settings_t, per_night, 1, 20, 3),
+    F_INT(egg_settings_t, cooldown_min, 1, 180, 15),
+    F_INT(egg_settings_t, volume, 0, 200, 100),
+};
+#define EGG_DEFAULT_TZ "CET-1CEST,M3.5.0,M10.5.0/3" /* Poland: UTC+1, summer time from March to October */
+
 static bool check_light(const void *value, char *err, size_t err_len)
 {
     const light_settings_t *l = value;
     if (l->min_brightness > l->max_brightness) {
         snprintf(err, err_len, "min_brightness is above max_brightness");
+        return false;
+    }
+    return true;
+}
+
+static bool check_egg(const void *value, char *err, size_t err_len)
+{
+    const egg_settings_t *e = value;
+    if (e->start_hour == e->end_hour) {
+        snprintf(err, err_len, "start_hour equals end_hour: the window would be empty");
         return false;
     }
     return true;
@@ -184,6 +209,7 @@ static const group_t PLAYLIST_GROUP = GROUP(PLAYLIST_FIELDS, NULL);
 static const group_t RADIO_GROUP = GROUP(RADIO_FIELDS, NULL);
 static const group_t CAST_GROUP = GROUP(CAST_FIELDS, NULL);
 static const group_t ROOT_GROUP = GROUP(ROOT_FIELDS, NULL);
+static const group_t EGG_GROUP = GROUP(EGG_FIELDS, check_egg);
 
 /* Also offered in the web UI to add to an existing list */
 static const radio_station_t STATION_PRESETS[] = {
@@ -403,6 +429,27 @@ static bool parse_cast(const cJSON *jc, cast_settings_t *c, char *err, size_t er
            read_spotify_key(jc, "spotify_client_secret", c->spotify_client_secret, err, err_len);
 }
 
+/* POSIX TZ: letters, digits and the punctuation it uses ("MSK-3", "<+0530>-5:30", "CET-1CEST,M3.5.0,M10.5.0/3").
+ * Whether it means anything is up to tzset(); this only keeps junk out of the environment. */
+static bool parse_egg(const cJSON *je, egg_settings_t *e, char *err, size_t err_len)
+{
+    if (!read_group(je, &EGG_GROUP, e, err, err_len)) {
+        return false;
+    }
+    char tz[EGG_TZ_SIZE];
+    if (!read_string(je, "tz", tz, sizeof(tz), err, err_len)) {
+        return false;
+    }
+    for (const char *c = tz; *c; c++) {
+        if (!isalnum((unsigned char)*c) && strchr("+-:,./<>", *c) == NULL) {
+            snprintf(err, err_len, "tz: unexpected character '%c'", *c);
+            return false;
+        }
+    }
+    strlcpy(e->tz, tz, sizeof(e->tz));
+    return true;
+}
+
 static bool parse_radio(const cJSON *jr, radio_settings_t *r, char *err, size_t err_len)
 {
     if (!read_group(jr, &RADIO_GROUP, r, err, err_len)) {
@@ -438,7 +485,8 @@ static bool parse_radio(const cJSON *jr, radio_settings_t *r, char *err, size_t 
 
 /* Parse into the given copy. Tracks are matched by name: unknown names are skipped (file
  * deleted), tracks missing from the JSON keep their values. "sensor", "playlist", "radio",
- * "mode" and "cast" are optional so settings saved before they existed still load. revision
+ * "mode", "cast" and "egg" are optional so settings saved before they existed still load; the
+ * main page never has "egg", so a change from it keeps the egg's values. revision
  * (may be NULL) gets the document's "revision", -1 when it has none. */
 static bool parse(const char *json, all_settings_t *s, double *revision, char *err, size_t err_len)
 {
@@ -459,6 +507,7 @@ static bool parse(const char *json, all_settings_t *s, double *revision, char *e
     const cJSON *jplaylist = cJSON_GetObjectItemCaseSensitive(root, "playlist");
     const cJSON *jradio = cJSON_GetObjectItemCaseSensitive(root, "radio");
     const cJSON *jcast = cJSON_GetObjectItemCaseSensitive(root, "cast");
+    const cJSON *jegg = cJSON_GetObjectItemCaseSensitive(root, "egg");
     if (!cJSON_IsArray(jtracks) || !cJSON_IsObject(jled)) {
         snprintf(err, err_len, "expected \"tracks\" array and \"led\" object");
         goto out;
@@ -489,6 +538,7 @@ static bool parse(const char *json, all_settings_t *s, double *revision, char *e
          (!jplaylist || read_group(jplaylist, &PLAYLIST_GROUP, &s->playlist, err, err_len)) &&
          (!jradio || parse_radio(jradio, &s->radio, err, err_len)) &&
          (!jcast || parse_cast(jcast, &s->cast, err, err_len)) &&
+         (!jegg || parse_egg(jegg, &s->egg, err, err_len)) &&
          read_group(root, &ROOT_GROUP, s, err, err_len);
 
 out:
@@ -587,6 +637,8 @@ void settings_init(void)
     cur.radio.station_count = ARRAY_SIZE(STATION_PRESETS);
     cur.radio.current = 0;
     set_defaults(&CAST_GROUP, &cur.cast);
+    set_defaults(&EGG_GROUP, &cur.egg);
+    strlcpy(cur.egg.tz, EGG_DEFAULT_TZ, sizeof(cur.egg.tz));
     for (size_t i = 0; i < cur.track_count; i++) {
         ESP_LOGI(TAG, "Track: %s, %u bytes", cur.tracks[i].name,
                  (unsigned)storage_file_size(cur.tracks[i].name));
@@ -706,6 +758,49 @@ void settings_get_cast(cast_settings_t *out)
     xSemaphoreGive(lock);
 }
 
+void settings_get_egg(egg_settings_t *out)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    *out = cur.egg;
+    xSemaphoreGive(lock);
+}
+
+static void write_egg(cJSON *obj, const egg_settings_t *e)
+{
+    write_group(obj, &EGG_GROUP, e);
+    cJSON_AddStringToObject(obj, "tz", e->tz);
+}
+
+void settings_egg_json(cJSON *out)
+{
+    egg_settings_t e;
+    settings_get_egg(&e);
+    write_egg(cJSON_AddObjectToObject(out, "settings"), &e);
+    add_limits(out, "limits", &EGG_GROUP);
+    cJSON_AddNumberToObject(cJSON_GetObjectItem(out, "limits"), "max_tz_bytes", EGG_TZ_SIZE - 1);
+}
+
+esp_err_t settings_egg_from_json(const char *json, char *err, size_t err_len)
+{
+    egg_settings_t e;
+    settings_get_egg(&e);
+    cJSON *root = cJSON_Parse(json);
+    bool ok = root != NULL;
+    if (!ok) {
+        snprintf(err, err_len, "invalid JSON");
+    }
+    ok = ok && parse_egg(root, &e, err, err_len);
+    cJSON_Delete(root);
+    if (!ok) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    cur.egg = e;
+    xSemaphoreGive(lock);
+    save();
+    return ESP_OK;
+}
+
 player_mode_t settings_get_mode(void)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -817,6 +912,8 @@ char *settings_to_json(bool for_ui)
         cJSON_AddBoolToObject(jcast, "spotify_secret_set", cur.cast.spotify_client_secret[0] != '\0');
     } else {
         cJSON_AddStringToObject(jcast, "spotify_client_secret", cur.cast.spotify_client_secret);
+        /* Saved with the rest, but the main page never sees it: a surprise */
+        write_egg(cJSON_AddObjectToObject(root, "egg"), &cur.egg);
     }
     xSemaphoreGive(lock);
 

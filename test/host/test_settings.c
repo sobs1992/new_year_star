@@ -19,6 +19,8 @@
 #define DEFAULT_CAST \
     "{\"dlna\":true,\"airplay\":true,\"spotify\":true,\"spotify_client_id\":\"\",\"spotify_client_secret\":\"\"}"
 
+#define DEFAULT_EGG     "{\"enabled\":true,\"start_hour\":20,\"end_hour\":23,\"present_s\":10,\"max_cm\":200,\"chance\":33,"     "\"per_night\":3,\"cooldown_min\":15,\"volume\":100,\"tz\":\"CET-1CEST,M3.5.0,M10.5.0/3\"}"
+
 #define CLIENT_ID     "0123456789abcdef0123456789abcdef"
 #define CLIENT_SECRET "fedcba9876543210fedcba9876543210"
 
@@ -42,7 +44,9 @@ static const char FULL[] =
         "{\"name\":\"Two\",\"url\":\"https://two.example/list.m3u\"}],"
         "\"current\":1,\"volume\":150,\"sensor_minutes\":30},"
     "\"cast\":{\"dlna\":false,\"airplay\":false,\"spotify\":false,"
-        "\"spotify_client_id\":\"" CLIENT_ID "\",\"spotify_client_secret\":\"" CLIENT_SECRET "\"}}";
+        "\"spotify_client_id\":\"" CLIENT_ID "\",\"spotify_client_secret\":\"" CLIENT_SECRET "\"},"
+    "\"egg\":{\"enabled\":false,\"start_hour\":22,\"end_hour\":2,\"present_s\":30,\"max_cm\":150,\"chance\":50,"
+        "\"per_night\":5,\"cooldown_min\":60,\"volume\":180,\"tz\":\"<+0530>-5:30\"}}";
 
 /* ---------- helpers ---------- */
 
@@ -177,7 +181,8 @@ static void defaults_without_saved_settings(void)
     CHECK_JSON(s, "radio.volume", "50");
     CHECK_JSON(s, "radio.sensor_minutes", "5");
     CHECK_JSON(s, "cast", DEFAULT_CAST);
-    CHECK_EQ_INT(cJSON_GetArraySize(s), 7);
+    CHECK_JSON(s, "egg", DEFAULT_EGG);
+    CHECK_EQ_INT(cJSON_GetArraySize(s), 8);
     CHECK_EQ_INT(stub_nvs_writes, 0);
     CHECK_EQ_INT(settings_track_count(), 3);
 }
@@ -210,6 +215,13 @@ static void saved_settings_load_unchanged(void)
     settings_get_cast(&cast);
     CHECK(!cast.dlna && !cast.airplay && !cast.spotify);
     CHECK_EQ_STR(cast.spotify_client_secret, CLIENT_SECRET);
+    egg_settings_t egg;
+    settings_get_egg(&egg);
+    CHECK(!egg.enabled);
+    CHECK_EQ_INT(egg.start_hour, 22);
+    CHECK_EQ_INT(egg.end_hour, 2);
+    CHECK_EQ_INT(egg.cooldown_min, 60);
+    CHECK_EQ_STR(egg.tz, "<+0530>-5:30");
     track_settings_t ts;
     CHECK(settings_find_track("a.mp3", &ts));
     CHECK(!ts.enabled);
@@ -241,6 +253,7 @@ static void legacy_flat_led_applies_to_both_modes(void)
     CHECK_JSON(s, "playlist", "{\"sensor_cycles\":1}");
     CHECK_EQ_INT(cJSON_GetArraySize(at(s, "radio.stations")), 11);
     CHECK_JSON(s, "cast", DEFAULT_CAST);
+    CHECK_JSON(s, "egg", DEFAULT_EGG);
     CHECK_JSON(s, "tracks", "[" DEFAULT_TRACK("a.mp3") "," DEFAULT_TRACK("b.mp3") "]");
 }
 
@@ -489,6 +502,98 @@ static void ui_json_has_limits_and_extras(void)
     CHECK_EQ_INT(cJSON_GetArraySize(at(ui, "limits")), 11);
     CHECK_EQ_INT(cJSON_GetArraySize(at(ui, "station_presets")), 11);
     CHECK_JSON(ui, "storage", "{\"total\":5242880,\"used\":1048576,\"upload_max\":4161536}");
+    CHECK(at(ui, "egg") == NULL); /* the main page must not give the surprise away */
+}
+
+/* ---------- the easter egg's hidden page ---------- */
+
+static cJSON *egg_doc(void)
+{
+    cJSON *doc = cJSON_CreateObject();
+    settings_egg_json(doc);
+    return doc;
+}
+
+static esp_err_t egg_post(cJSON *settings, char *err, size_t err_len)
+{
+    char *json = cJSON_PrintUnformatted(settings);
+    esp_err_t ret = settings_egg_from_json(json, err, err_len);
+    free(json);
+    return ret;
+}
+
+static void egg_page_reads_and_saves(void)
+{
+    boot(NULL);
+    cJSON *doc = egg_doc();
+    CHECK_JSON(doc, "settings", DEFAULT_EGG);
+    CHECK_JSON(doc, "limits", "{\"start_hour\":[0,23],\"end_hour\":[0,23],\"present_s\":[1,600],\"max_cm\":[30,600],"
+                              "\"chance\":[1,100],\"per_night\":[1,20],\"cooldown_min\":[1,180],\"volume\":[0,200],"
+                              "\"max_tz_bytes\":32}");
+
+    uint32_t revision = settings_revision();
+    cJSON *e = at(doc, "settings");
+    set(e, "start_hour", "21");
+    set(e, "end_hour", "1");
+    set(e, "tz", "\"UTC-2\"");
+    char err[96];
+    CHECK_EQ_INT(egg_post(e, err, sizeof(err)), ESP_OK);
+    egg_settings_t egg;
+    settings_get_egg(&egg);
+    CHECK_EQ_INT(egg.start_hour, 21);
+    CHECK_EQ_INT(egg.end_hour, 1);
+    CHECK_EQ_STR(egg.tz, "UTC-2");
+    CHECK_EQ_INT(stub_nvs_writes, 1);
+    CHECK_JSON(current(false), NULL, stub_nvs_get(NVS_NS, NVS_KEY));
+    CHECK_JSON(current(false), "egg.tz", "\"UTC-2\"");
+    /* Saved with the rest: a main page open meanwhile reloads instead of overwriting */
+    CHECK_EQ_INT(settings_revision(), revision + 1);
+}
+
+/* The main page has no "egg": its changes keep the egg's values */
+static void main_page_keeps_the_egg(void)
+{
+    boot(FULL);
+    CHECK_EQ_INT(post_change("led.count", "50"), ESP_OK);
+    CHECK_JSON(current(false), "egg", cJSON_PrintUnformatted(at(cJSON_Parse(FULL), "egg")));
+}
+
+static void egg_rejects_invalid_values(void)
+{
+    static const struct {
+        const char *key;
+        const char *json; /* NULL: delete */
+        const char *error;
+    } CASES[] = {
+        { "enabled", "1", "enabled" },
+        { "start_hour", "24", "start_hour" },
+        { "end_hour", "20", "start_hour equals end_hour" },
+        { "present_s", "0", "present_s" },
+        { "chance", "0", "chance" },
+        { "chance", "101", "chance" },
+        { "per_night", NULL, "per_night" },
+        { "tz", "\"\"", "tz" },
+        { "tz", NULL, "tz" },
+        { "tz", "\"MSK-3; rm\"", "tz: unexpected character ';'" },
+        { "tz", "\"0123456789012345678901234567890123\"", "tz" },
+    };
+
+    boot(NULL);
+    char err[96];
+    CHECK_EQ_INT(settings_egg_from_json("{", err, sizeof(err)), ESP_ERR_INVALID_ARG);
+    CHECK_EQ_STR(err, "invalid JSON");
+    for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+        cJSON *e = at(egg_doc(), "settings");
+        set(e, CASES[i].key, CASES[i].json);
+        esp_err_t ret = egg_post(e, err, sizeof(err));
+        if (ret != ESP_ERR_INVALID_ARG || strstr(err, CASES[i].error) == NULL) {
+            fprintf(stderr, "    %s = %s: returned %d \"%s\", expected an error with \"%s\"\n",
+                    CASES[i].key, CASES[i].json ? CASES[i].json : "(deleted)", ret, err, CASES[i].error);
+            exit(1);
+        }
+    }
+    CHECK_JSON(current(false), "egg", DEFAULT_EGG);
+    CHECK_EQ_INT(stub_nvs_writes, 0);
 }
 
 /* led_version: re-read the light settings; radar_version: push gate / threshold to the radar */
@@ -641,6 +746,9 @@ int main(void)
         TEST(post_rejects_invalid_values),
         TEST(spotify_secret_stays_on_the_device),
         TEST(ui_json_has_limits_and_extras),
+        TEST(egg_page_reads_and_saves),
+        TEST(main_page_keeps_the_egg),
+        TEST(egg_rejects_invalid_values),
         TEST(change_counters),
         TEST(change_listener),
         TEST(next_station_goes_round_and_saves),

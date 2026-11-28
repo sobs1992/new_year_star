@@ -185,7 +185,7 @@
 <body>
 <main>
   <header>
-    <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true">
+    <svg id="logo" width="32" height="32" viewBox="0 0 24 24" aria-hidden="true">
       <path fill="#e5393a" d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.2l7.1-.6z"/>
     </svg>
     <h1>Новогодняя звезда</h1>
@@ -1248,6 +1248,19 @@
   }
 
   init();
+
+  /* The way to the easter egg page: five taps on the star, each within 3 s of the last. No
+   * feedback on purpose. */
+  {
+    let taps = 0, timer = null;
+    document.getElementById('logo').addEventListener('click', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { taps = 0; }, 3000);
+      if (++taps >= 5) {
+        location.href = '/easter-egg';
+      }
+    });
+  }
 </script>
 </body>
 </html>

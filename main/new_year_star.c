@@ -3,6 +3,7 @@
 #include "airplay.h"
 #include "button.h"
 #include "dlna.h"
+#include "egg.h"
 #include "led_music.h"
 #include "player.h"
 #include "stream.h"
@@ -42,6 +43,7 @@ void app_main(void)
     button_init(); /* polled by the status task */
     stream_start();
     player_start();
+    egg_start(); /* after wifi_start: its clock comes over the home network */
     sysinfo_start();
 
     httpd_handle_t httpd = web_start();
