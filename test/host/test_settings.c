@@ -19,7 +19,7 @@
 #define DEFAULT_CAST \
     "{\"dlna\":true,\"airplay\":true,\"spotify\":true,\"spotify_client_id\":\"\",\"spotify_client_secret\":\"\"}"
 
-#define DEFAULT_EGG     "{\"enabled\":true,\"start_hour\":20,\"end_hour\":23,\"present_s\":10,\"max_cm\":200,\"chance\":33,"     "\"per_night\":3,\"cooldown_min\":15,\"volume\":100,\"tz\":\"CET-1CEST,M3.5.0,M10.5.0/3\"}"
+#define DEFAULT_EGG     "{\"enabled\":true,\"start_hour\":20,\"end_hour\":23,\"present_s\":10,\"max_cm\":200,\"chance\":33,"     "\"per_night\":3,\"cooldown_min\":15,\"volume\":100,\"interrupt\":true,\"speed_spread\":10,\"tz\":\"CET-1CEST,M3.5.0,M10.5.0/3\"}"
 
 #define CLIENT_ID     "0123456789abcdef0123456789abcdef"
 #define CLIENT_SECRET "fedcba9876543210fedcba9876543210"
@@ -46,7 +46,7 @@ static const char FULL[] =
     "\"cast\":{\"dlna\":false,\"airplay\":false,\"spotify\":false,"
         "\"spotify_client_id\":\"" CLIENT_ID "\",\"spotify_client_secret\":\"" CLIENT_SECRET "\"},"
     "\"egg\":{\"enabled\":false,\"start_hour\":22,\"end_hour\":2,\"present_s\":30,\"max_cm\":150,\"chance\":50,"
-        "\"per_night\":5,\"cooldown_min\":60,\"volume\":180,\"tz\":\"<+0530>-5:30\"}}";
+        "\"per_night\":5,\"cooldown_min\":60,\"volume\":180,\"interrupt\":false,\"speed_spread\":25,\"tz\":\"<+0530>-5:30\"}}";
 
 /* ---------- helpers ---------- */
 
@@ -222,6 +222,8 @@ static void saved_settings_load_unchanged(void)
     CHECK_EQ_INT(egg.end_hour, 2);
     CHECK_EQ_INT(egg.cooldown_min, 60);
     CHECK_EQ_STR(egg.tz, "<+0530>-5:30");
+    CHECK(!egg.interrupt);
+    CHECK_EQ_INT(egg.speed_spread, 25);
     track_settings_t ts;
     CHECK(settings_find_track("a.mp3", &ts));
     CHECK(!ts.enabled);
@@ -529,6 +531,7 @@ static void egg_page_reads_and_saves(void)
     CHECK_JSON(doc, "settings", DEFAULT_EGG);
     CHECK_JSON(doc, "limits", "{\"start_hour\":[0,23],\"end_hour\":[0,23],\"present_s\":[1,600],\"max_cm\":[30,600],"
                               "\"chance\":[1,100],\"per_night\":[1,20],\"cooldown_min\":[1,180],\"volume\":[0,200],"
+                              "\"speed_spread\":[0,25],"
                               "\"max_tz_bytes\":32}");
 
     uint32_t revision = settings_revision();
@@ -548,6 +551,19 @@ static void egg_page_reads_and_saves(void)
     CHECK_JSON(current(false), "egg.tz", "\"UTC-2\"");
     /* Saved with the rest: a main page open meanwhile reloads instead of overwriting */
     CHECK_EQ_INT(settings_revision(), revision + 1);
+}
+
+/* "interrupt" and "speed_spread" came later: settings saved without them still load */
+static void egg_fields_that_came_later_are_optional(void)
+{
+    boot("{\"tracks\":[],\"led\":{\"count\":24},\"egg\":{\"enabled\":false,\"start_hour\":20,\"end_hour\":23,"
+         "\"present_s\":10,\"max_cm\":200,\"chance\":33,\"per_night\":3,\"cooldown_min\":15,\"volume\":100,"
+         "\"tz\":\"MSK-3\"}}");
+    egg_settings_t egg;
+    settings_get_egg(&egg);
+    CHECK(!egg.enabled); /* loaded, not the defaults */
+    CHECK(egg.interrupt);
+    CHECK_EQ_INT(egg.speed_spread, 10);
 }
 
 /* The main page has no "egg": its changes keep the egg's values */
@@ -572,6 +588,8 @@ static void egg_rejects_invalid_values(void)
         { "chance", "0", "chance" },
         { "chance", "101", "chance" },
         { "per_night", NULL, "per_night" },
+        { "interrupt", "\"yes\"", "interrupt" },
+        { "speed_spread", "26", "speed_spread" },
         { "tz", "\"\"", "tz" },
         { "tz", NULL, "tz" },
         { "tz", "\"MSK-3; rm\"", "tz: unexpected character ';'" },
@@ -748,6 +766,7 @@ int main(void)
         TEST(ui_json_has_limits_and_extras),
         TEST(egg_page_reads_and_saves),
         TEST(main_page_keeps_the_egg),
+        TEST(egg_fields_that_came_later_are_optional),
         TEST(egg_rejects_invalid_values),
         TEST(change_counters),
         TEST(change_listener),

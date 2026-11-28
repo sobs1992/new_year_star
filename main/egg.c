@@ -37,13 +37,19 @@ extern const uint8_t knock2_mp3_end[] asm("_binary_knock2_mp3_end");
 /* Filled in egg_start(), read-only afterwards: no lock needed. size 0: not embedded. */
 static egg_clip_t clips[EGG_CLIPS];
 
-/* A performance changes hands between two tasks without a lock: the egg task offers
+/* A knock changes hands between two tasks without a lock: the egg task offers
  * (NONE -> MADE) or withdraws (MADE -> NONE), the player takes (MADE -> TAKEN), the egg task
  * counts it (TAKEN -> NONE). Compare-and-swap makes each step happen once: an offer withdrawn
  * at the moment the player takes it is either taken or withdrawn, never both. */
 enum { OFFER_NONE, OFFER_MADE, OFFER_TAKEN };
 static atomic_int offer = OFFER_NONE;
-static atomic_bool test_requested;
+/* What is on offer. Written by the egg task only while the offer is NONE, read by the player
+ * after it took it: the compare-and-swaps on offer order the two, no lock needed. */
+static egg_knock_t offered;
+static bool offered_test;
+/* The page's test: 0 none, else (clip + 2) << 16 | speed, so that clip -1 fits too */
+static atomic_uint test_requested;
+static atomic_bool interrupt_music; /* the offer may cut the music short */
 
 static SemaphoreHandle_t lock; /* everything below: the egg task writes, the page reads */
 static struct {
@@ -54,7 +60,8 @@ static struct {
     int period;           /* the evening, see period_of(); -1 until the clock is set */
     uint8_t knocks;       /* this evening */
     bool lucky;           /* a try came out: knock at the next quiet moment while someone is near */
-    bool test;            /* the page's test is pending */
+    bool test;            /* the page's test is pending: test_knock */
+    egg_knock_t test_knock;
     bool tried;
     TickType_t last_try;
     uint32_t next_try_s;  /* cooldown left */
@@ -137,9 +144,13 @@ static void egg_task(void *arg)
         xSemaphoreTake(lock, portMAX_DELAY);
 
         if (atomic_load(&offer) == OFFER_TAKEN) {
-            if (st.test) {
+            if (offered_test) {
                 st.test = false;
-                add_event("Тестовый стук");
+                if (offered.clip < 0) {
+                    add_event("Тестовый стук");
+                } else {
+                    add_event("Прослушивание: knock%d.mp3, скорость %d%%", offered.clip + 1, offered.speed / 10);
+                }
             } else {
                 st.lucky = false;
                 st.knocks++;
@@ -147,9 +158,14 @@ static void egg_task(void *arg)
             }
             atomic_store(&offer, OFFER_NONE);
         }
-        if (atomic_exchange(&test_requested, false) && !st.test) {
+        unsigned test = atomic_exchange(&test_requested, 0);
+        if (test) {
+            /* A newer request replaces one still waiting: the page's last button counts */
             st.test = true;
-            add_event("Тест: постучит в ближайшую тишину");
+            st.test_knock = (egg_knock_t){ .clip = (int)(test >> 16) - 2, .speed = test & 0xFFFF };
+            if (st.test_knock.clip < 0) {
+                add_event("Тест: постучит в ближайшую тишину");
+            }
         }
 
         bool in_window = false;
@@ -191,11 +207,21 @@ static void egg_task(void *arg)
             }
         }
 
-        /* Withdrawn once it no longer holds: the music may go on for a while, and the
-         * person may leave meanwhile */
+        /* Withdrawn once it no longer holds (the music may go on for a while, and the person
+         * may leave meanwhile) or when something else is wanted: then offered anew */
         bool want = st.test || (st.lucky && present);
-        int expected = want ? OFFER_NONE : OFFER_MADE;
-        atomic_compare_exchange_strong(&offer, &expected, want ? OFFER_MADE : OFFER_NONE);
+        egg_knock_t knock = st.test ? st.test_knock : (egg_knock_t){ .clip = -1 };
+        int expected = OFFER_MADE;
+        if (!want || offered_test != st.test || offered.clip != knock.clip || offered.speed != knock.speed) {
+            atomic_compare_exchange_strong(&offer, &expected, OFFER_NONE);
+        }
+        if (want && atomic_load(&offer) == OFFER_NONE) {
+            offered = knock;
+            offered_test = st.test;
+            expected = OFFER_NONE;
+            atomic_compare_exchange_strong(&offer, &expected, OFFER_MADE);
+        }
+        atomic_store(&interrupt_music, want && cfg.interrupt);
 
         st.synced = synced;
         st.in_window = in_window;
@@ -208,10 +234,19 @@ static void egg_task(void *arg)
     }
 }
 
-bool egg_take(void)
+bool egg_take(egg_knock_t *out)
 {
     int expected = OFFER_MADE;
-    return atomic_compare_exchange_strong(&offer, &expected, OFFER_TAKEN);
+    if (!atomic_compare_exchange_strong(&offer, &expected, OFFER_TAKEN)) {
+        return false;
+    }
+    *out = offered;
+    return true;
+}
+
+bool egg_interrupts(void)
+{
+    return atomic_load(&interrupt_music) && atomic_load(&offer) == OFFER_MADE;
 }
 
 bool egg_clip(size_t n, egg_clip_t *out)
@@ -223,9 +258,9 @@ bool egg_clip(size_t n, egg_clip_t *out)
     return true;
 }
 
-void egg_test(void)
+void egg_test(int clip, uint16_t speed)
 {
-    atomic_store(&test_requested, true);
+    atomic_store(&test_requested, (unsigned)(clip + 2) << 16 | speed);
 }
 
 void egg_start(void)

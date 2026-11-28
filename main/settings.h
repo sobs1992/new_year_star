@@ -106,6 +106,8 @@ typedef struct {
     uint8_t per_night;     /* knocks per evening at most */
     uint16_t cooldown_min; /* between tries, lucky or not */
     uint8_t volume;        /* percent */
+    bool interrupt;        /* cut the star's own music short to knock; casts never */
+    uint8_t speed_spread;  /* percent: each series a random speed within +-this (pitch too) */
     char tz[EGG_TZ_SIZE];  /* POSIX TZ string, the sign reversed: "MSK-3" is UTC+3 */
 } egg_settings_t;
 

@@ -178,6 +178,8 @@ static const field_t EGG_FIELDS[] = {
     F_INT(egg_settings_t, per_night, 1, 20, 3),
     F_INT(egg_settings_t, cooldown_min, 1, 180, 15),
     F_INT(egg_settings_t, volume, 0, 200, 100),
+    F_BOOL(egg_settings_t, interrupt, true, .optional = true),
+    F_INT(egg_settings_t, speed_spread, 0, 25, 10, .optional = true),
 };
 #define EGG_DEFAULT_TZ "CET-1CEST,M3.5.0,M10.5.0/3" /* Poland: UTC+1, summer time from March to October */
 

@@ -380,11 +380,45 @@ static esp_err_t egg_post(httpd_req_t *req)
     return send_json(req, "200 OK", "{\"ok\":true}");
 }
 
-/* POST /api/egg/knock: knock at the next quiet moment, to try the sound */
+#define EGG_SPEED_MIN 500  /* per mille: the page's listening, half to one and a half */
+#define EGG_SPEED_MAX 1500
+
+/* POST /api/egg/knock: a whole performance, to try it; with {"clip": 0, "speed": 900} just
+ * that sound at that speed (per mille), to hear the variations on the star's own speaker */
 static esp_err_t egg_knock_post(httpd_req_t *req)
 {
-    egg_test();
+    if (req->content_len == 0) {
+        egg_test(-1, 0);
+        return send_json(req, "200 OK", "{\"ok\":true}");
+    }
+    cJSON *root = read_json_body(req);
+    const cJSON *clip = cJSON_GetObjectItemCaseSensitive(root, "clip");
+    const cJSON *speed = cJSON_GetObjectItemCaseSensitive(root, "speed");
+    egg_clip_t c;
+    bool ok = cJSON_IsNumber(clip) && cJSON_IsNumber(speed) && egg_clip(clip->valueint, &c) &&
+              speed->valueint >= EGG_SPEED_MIN && speed->valueint <= EGG_SPEED_MAX;
+    if (ok) {
+        egg_test(clip->valueint, speed->valueint);
+    }
+    cJSON_Delete(root);
+    if (!ok) {
+        return send_error(req, "400 Bad Request", "clip: a sound in the firmware, speed: 500..1500");
+    }
     return send_json(req, "200 OK", "{\"ok\":true}");
+}
+
+/* GET /api/egg/sound?n=1: the embedded MP3, for listening on the phone */
+static esp_err_t egg_sound_get(httpd_req_t *req)
+{
+    char query[16], n[4];
+    egg_clip_t c;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "n", n, sizeof(n)) != ESP_OK || !egg_clip(atoi(n) - 1, &c)) {
+        return send_error(req, "404 Not Found", "Нет такого звука");
+    }
+    httpd_resp_set_type(req, "audio/mpeg");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, (const char *)c.mp3, c.size);
 }
 
 /* Any unknown URL (phone connectivity checks included) goes to the settings page */
@@ -403,7 +437,7 @@ static httpd_handle_t http_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_open_sockets = 16;
-    cfg.max_uri_handlers = 24; /* 16 here, DLNA 4, Spotify 2 */
+    cfg.max_uri_handlers = 24; /* 17 here, DLNA 4, Spotify 2 */
     cfg.uri_match_fn = httpd_uri_match_wildcard; /* /dlna/... handlers */
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -428,6 +462,7 @@ static httpd_handle_t http_start(void)
         { .uri = "/api/egg", .method = HTTP_GET, .handler = egg_get },
         { .uri = "/api/egg", .method = HTTP_POST, .handler = egg_post },
         { .uri = "/api/egg/knock", .method = HTTP_POST, .handler = egg_knock_post },
+        { .uri = "/api/egg/sound", .method = HTTP_GET, .handler = egg_sound_get },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &uris[i]));

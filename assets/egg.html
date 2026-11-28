@@ -90,6 +90,15 @@
   .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
   #message { font-size: 14px; }
 
+  .where { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; }
+  .where label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  input[type=radio] { width: 20px; height: 20px; accent-color: var(--accent); margin: 0; }
+  .sound { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  .sound:first-child { border-top: 0; }
+  .sound .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sound button { padding: 6px 12px; font-size: 14px; }
+  @media (max-width: 420px) { .sound { grid-template-columns: 1fr; } }
+
   ul.events { list-style: none; margin: 0; padding: 0; }
   ul.events li { display: grid; grid-template-columns: 92px 1fr; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
   ul.events li:first-child { border-top: 0; }
@@ -114,13 +123,26 @@
       <button id="test">Постучать сейчас</button>
       <span id="test-state" class="hint" style="margin:0"></span>
     </div>
-    <p class="hint">Звезда стучит только в тишине: в паузе между треками, пока ждёт датчик или после «Стоп».
-      Если играет музыка, тест подождёт её конца; трансляция с телефона прерывает стук.</p>
+    <p class="hint">Стучит в тишине: в паузе между треками, пока ждёт датчик или после «Стоп». С «Обрывать музыку»
+      обрывает трек или радио на полуслове; иначе ждёт тишины. Трансляцию с телефона не трогает, а та прерывает стук.</p>
+  </section>
+
+  <section>
+    <h2>Прослушать</h2>
+    <div class="where">
+      <label><input type="radio" name="where" value="star" checked> На звезде</label>
+      <label><input type="radio" name="where" value="phone"> На телефоне</label>
+    </div>
+    <div id="sounds"><p class="hint" style="margin:0">Загрузка…</p></div>
+    <p class="hint warn" id="listen-state"></p>
+    <p class="hint" id="listen-hint">Скорость меняется вместе с высотой, как на звезде. Крайние значения берутся из
+      «Разброса скорости» ниже, даже несохранённого: так его удобно подбирать.</p>
   </section>
 
   <section>
     <h2>Настройки</h2>
     <label class="check"><input type="checkbox" id="enabled"> Пасхалка включена</label>
+    <label class="check"><input type="checkbox" id="interrupt"> Обрывать музыку, чтобы постучать</label>
     <div class="fields">
       <label class="field">С
         <select id="start_hour"></select>
@@ -150,6 +172,10 @@
         <input type="number" id="volume">
         <small>Выше 100 громкие места обрезаются</small>
       </label>
+      <label class="field">Разброс скорости, ±%
+        <input type="number" id="speed_spread">
+        <small>Каждая серия случайно быстрее или медленнее, вместе с высотой звука</small>
+      </label>
       <label class="field wide">Часовой пояс (POSIX TZ)
         <span class="row"><input type="text" id="tz" spellcheck="false" autocapitalize="off">
           <button id="tz-phone" type="button">Как на телефоне</button></span>
@@ -169,7 +195,7 @@
   </section>
 </main>
 <script>
-const NUMBERS = ['present_s', 'max_cm', 'chance', 'per_night', 'cooldown_min', 'volume'];
+const NUMBERS = ['present_s', 'max_cm', 'chance', 'per_night', 'cooldown_min', 'volume', 'speed_spread'];
 const $ = id => document.getElementById(id);
 let limits = {};
 let dirty = false;
@@ -195,6 +221,7 @@ function phoneOffsetText() {
 
 function fill(settings) {
   $('enabled').checked = settings.enabled;
+  $('interrupt').checked = settings.interrupt;
   $('start_hour').value = settings.start_hour;
   $('end_hour').value = settings.end_hour;
   for (const id of NUMBERS) {
@@ -211,6 +238,7 @@ function fill(settings) {
 function collect() {
   const out = {
     enabled: $('enabled').checked,
+    interrupt: $('interrupt').checked,
     start_hour: +$('start_hour').value,
     end_hour: +$('end_hour').value,
     tz: $('tz').value.trim(),
@@ -232,6 +260,69 @@ function collect() {
     return null;
   }
   return out;
+}
+
+let audio = null;
+let soundsShown = '';
+
+function spread() {
+  const v = Number($('speed_spread').value);
+  return Number.isInteger(v) && v >= 0 ? Math.min(v, 25) : 0;
+}
+
+/* speed: per mille of normal */
+async function listen(n, speed) {
+  const where = document.querySelector('input[name=where]:checked').value;
+  if (where === 'phone') {
+    if (audio) audio.pause();
+    audio = new Audio('/api/egg/sound?n=' + n);
+    /* Off: the pitch follows the speed, as with the star's I2S clock */
+    audio.preservesPitch = audio.mozPreservesPitch = audio.webkitPreservesPitch = false;
+    audio.defaultPlaybackRate = audio.playbackRate = speed / 1000;
+    audio.play().catch(() => { $('listen-hint').textContent = 'Телефон не дал проиграть звук'; });
+    return;
+  }
+  try {
+    const r = await fetch('/api/egg/knock', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify({ clip: n - 1, speed }) });
+    if (r.ok) $('test-state').textContent = $('listen-state').textContent = 'ждёт тишины…';
+  } catch (e) {
+    $('listen-state').textContent = 'звезда не отвечает';
+  }
+}
+
+/* A row of buttons per sound in the firmware: slowest, as is, fastest, random */
+function showSounds(sounds) {
+  const key = JSON.stringify(sounds);
+  if (key === soundsShown) return;
+  soundsShown = key;
+  const box = $('sounds');
+  box.replaceChildren();
+  sounds.forEach((s, i) => {
+    if (!s.bytes) return;
+    const row = document.createElement('div');
+    row.className = 'sound';
+    const name = document.createElement('span');
+    name.textContent = 'knock' + (i + 1) + '.mp3';
+    const buttons = document.createElement('div');
+    buttons.className = 'buttons';
+    const add = (label, speed) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.onclick = () => listen(i + 1, speed());
+      buttons.append(b);
+    };
+    add('Медленнее', () => 1000 - spread() * 10);
+    add('Как есть', () => 1000);
+    add('Быстрее', () => 1000 + spread() * 10);
+    add('Случайно', () => 1000 + Math.round((Math.random() * 2 - 1) * spread() * 10));
+    row.append(name, buttons);
+    box.append(row);
+  });
+  if (!box.children.length) {
+    box.innerHTML = '<p class="hint warn" style="margin:0">В прошивке нет звуков</p>';
+  }
 }
 
 function say(text, bad) {
@@ -268,7 +359,9 @@ function show(status, settings) {
   $('s-sounds').innerHTML = status.sounds.map((s, i) =>
     'knock' + (i + 1) + '.mp3: ' + (s.bytes ? Math.round(s.bytes / 1024) + ' КБ'
       : '<span class="warn">нет в прошивке</span>')).join('<br>');
-  $('test-state').textContent = status.test ? 'ждёт тишины…' : '';
+  $('test-state').textContent = $('listen-state').textContent = status.test
+    ? (settings.interrupt ? 'сейчас прозвучит…' : 'ждёт тишины…') : '';
+  showSounds(status.sounds);
 
   const list = $('events');
   if (status.events.length) {

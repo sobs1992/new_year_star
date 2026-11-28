@@ -192,6 +192,9 @@ typedef struct audio_source {
     size_t (*read)(struct audio_source *src, uint8_t *buf, size_t len);
     /* Volume percent for the next frame, or -1 to stop now */
     int (*volume)(struct audio_source *src);
+    /* Per mille of the decoded sample rate to play at, 0: as decoded. 1100 plays 10 % faster
+     * and higher, like a tape: the I2S clock changes, the samples do not. */
+    uint16_t speed;
     /* Progress, kept by decode() */
     uint64_t frames_played;
     uint32_t sample_rate;
@@ -275,7 +278,7 @@ static bool decode(audio_source_t *src)
         }
         esp_audio_simple_dec_info_t info;
         esp_audio_simple_dec_get_info(dec, &info);
-        i2s_start(info.sample_rate);
+        i2s_start(src->speed ? info.sample_rate * src->speed / 1000 : info.sample_rate);
         int channels = info.channel == 2 ? 2 : 1;
         play_pcm((int16_t *)frame.buffer, frame.decoded_size, volume, channels);
         src->frames_played += frame.decoded_size / (sizeof(int16_t) * channels);
@@ -416,10 +419,11 @@ static int knock_volume(audio_source_t *src)
     return k->volume;
 }
 
-static bool knock_clip(const egg_clip_t *c, int volume)
+static bool knock_clip(const egg_clip_t *c, int volume, uint16_t speed)
 {
     knock_source_t k = {
-        .base = { .type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3, .read = knock_read, .volume = knock_volume },
+        .base = { .type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3, .read = knock_read, .volume = knock_volume,
+                  .speed = speed },
         .clip = c,
         .volume = volume,
     };
@@ -451,8 +455,10 @@ static void play_knocks(void)
     int series = 2 + esp_random() % 2;
     size_t first = esp_random() % count;
     for (int s = 0; s < series && on; s++) {
-        /* Each series a little louder or softer: a recording repeated as is sounds mechanical */
-        on = knock_clip(&clips[(first + s) % count], cfg.volume * random_between(85, 115) / 100);
+        /* Each series a little louder or softer, faster or slower: a recording repeated as is
+         * sounds mechanical */
+        uint16_t speed = random_between(1000 - cfg.speed_spread * 10, 1000 + cfg.speed_spread * 10);
+        on = knock_clip(&clips[(first + s) % count], cfg.volume * random_between(85, 115) / 100, speed);
         if (on && s + 1 < series) {
             on = knock_silence(random_between(2500, 5000));
         }
@@ -463,13 +469,23 @@ static void play_knocks(void)
     led_music_override(LED_MUSIC_NO_OVERRIDE);
 }
 
-/* Called wherever the player is quiet anyway; true when it knocked */
+/* Called wherever the player is quiet anyway, and right after music the egg cut short
+ * (egg_interrupts()); true when it knocked */
 static bool knock_if_due(void)
 {
-    if (!egg_take()) {
+    egg_knock_t knock;
+    if (!egg_take(&knock)) {
         return false;
     }
-    play_knocks();
+    egg_clip_t clip;
+    if (knock.clip < 0) {
+        play_knocks();
+    } else if (egg_clip(knock.clip, &clip)) {
+        /* Listening from the hidden page: just the sound, at the speed asked, lights as they are */
+        egg_settings_t cfg;
+        settings_get_egg(&cfg);
+        knock_clip(&clip, cfg.volume, knock.speed);
+    }
     return true;
 }
 
@@ -507,7 +523,7 @@ static int file_volume(audio_source_t *src)
 {
     track_settings_t ts;
     if (wanted_source() != SOURCE_PLAYLIST || !settings_find_track(((file_source_t *)src)->name, &ts) ||
-        !ts.enabled) {
+        !ts.enabled || egg_interrupts()) {
         return -1;
     }
     return ts.volume;
@@ -551,6 +567,9 @@ static bool play_cycle(void)
         /* Re-read after each repeat: settings may change while playing */
         for (int r = 0; r < ts.repeat && ts.enabled; r++) {
             play_track(name);
+            if (knock_if_due()) {
+                break; /* cut short for the egg: on to the pause and the next track */
+            }
             if (!settings_find_track(name, &ts) || wanted_source() != SOURCE_PLAYLIST) {
                 break;
             }
@@ -608,7 +627,8 @@ static size_t radio_source_read(audio_source_t *src, uint8_t *buf, size_t len)
 
 static int radio_source_volume(audio_source_t *src)
 {
-    return radio_keep_playing((radio_source_t *)src) ? settings_get_radio_volume() : -1;
+    /* Cut short for the egg: play_radio() pauses before reconnecting, and knocks there */
+    return radio_keep_playing((radio_source_t *)src) && !egg_interrupts() ? settings_get_radio_volume() : -1;
 }
 
 /* Play the selected station until the mode changes or the deadline passes (0: no deadline).
