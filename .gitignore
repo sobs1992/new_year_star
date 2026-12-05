@@ -6,3 +6,5 @@ assets/tracks/*
 !assets/tracks/.gitkeep
 # Datasheets of the parts: kept locally, not published
 docs/
+# Your own easter egg sounds (knock1.mp3, knock2.mp3): kept locally like the tracks
+assets/egg/knock*.mp3

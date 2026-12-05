@@ -92,6 +92,25 @@ typedef struct {
     char spotify_client_secret[SPOTIFY_KEY_SIZE]; /* never sent to the web page */
 } cast_settings_t;
 
+#define EGG_TZ_SIZE 33
+
+/* The easter egg (egg.c): knocks in the evening when someone stays by the star. Set on the
+ * hidden page /easter-egg only: the settings the main page gets leave it out. */
+typedef struct {
+    bool enabled;
+    uint8_t start_hour;    /* local time, the end hour not included: 20..23 is 20:00-22:59; */
+    uint8_t end_hour;      /* end < start wraps past midnight */
+    uint16_t present_s;    /* someone within max_cm this long without a break */
+    uint16_t max_cm;
+    uint8_t chance;        /* percent per try */
+    uint8_t per_night;     /* knocks per evening at most */
+    uint16_t cooldown_min; /* between tries, lucky or not */
+    uint8_t volume;        /* percent */
+    bool interrupt;        /* cut the star's own music short to knock; casts never */
+    uint8_t speed_spread;  /* percent: each series a random speed within +-this (pitch too) */
+    char tz[EGG_TZ_SIZE];  /* POSIX TZ string, the sign reversed: "MSK-3" is UTC+3 */
+} egg_settings_t;
+
 /* List the MP3 files in storage, then load settings from NVS or fall back to defaults.
  * Needs nvs_flash_init and storage_init done. */
 void settings_init(void);
@@ -117,6 +136,14 @@ uint32_t settings_radar_version(void);
 
 void settings_get_cast(cast_settings_t *out);
 
+void settings_get_egg(egg_settings_t *out);
+struct cJSON;
+/* For the hidden page: adds "settings" (the egg's values) and "limits" to out */
+void settings_egg_json(struct cJSON *out);
+/* Validate the hidden page's values and save them; err gets a reason on failure. No
+ * revision: only that page edits them. */
+esp_err_t settings_egg_from_json(const char *json, char *err, size_t err_len);
+
 player_mode_t settings_get_mode(void);
 uint8_t settings_get_playlist_cycles(void);
 /* false when no station is selected */
@@ -131,7 +158,8 @@ uint16_t settings_get_radio_minutes(void);
  * their configuration pushed instead of reading it here. One listener. */
 void settings_on_change(void (*changed)(void));
 
-/* JSON of all settings; for_ui adds value limits, file sizes and storage usage. Caller frees. */
+/* JSON of all settings; for_ui adds value limits, file sizes and storage usage and leaves out
+ * the easter egg. Caller frees. */
 char *settings_to_json(bool for_ui);
 /* Validate the whole document, apply and save to NVS; err gets a reason on failure.
  * The document must carry the current "revision" (from settings_to_json(true)),

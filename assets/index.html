@@ -39,7 +39,7 @@
   h1 { font-size: 22px; margin: 0; flex: 1; }
   header a { color: var(--muted); text-decoration: none; font-size: 15px; }
   header a:hover { color: var(--text); }
-  section {
+  section, details.card {
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: 14px;
@@ -47,6 +47,47 @@
     margin-bottom: 16px;
   }
   h2 { font-size: 17px; margin: 0 0 4px; }
+
+  /* Collapsible sections: the summary is the whole header line, a chevron on the right */
+  details.card { padding: 0; margin-bottom: 12px; }
+  details.card > summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
+    cursor: pointer;
+    list-style: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary::after {
+    content: '';
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin: 0 2px 4px 4px;
+    border-right: 2px solid var(--muted);
+    border-bottom: 2px solid var(--muted);
+    transform: rotate(45deg);
+    transition: transform .15s;
+  }
+  details.card[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px; }
+  details.card > summary:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; border-radius: 14px; }
+  details.card > summary h2 { margin: 0; flex: none; }
+  details.card > .body { padding: 0 16px 16px; }
+  /* What the section is set to, so it need not be opened to see */
+  .sum {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .sum span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sum .dot { width: 8px; height: 8px; }
   .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
 
   .player { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -185,7 +226,7 @@
 <body>
 <main>
   <header>
-    <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true">
+    <svg id="logo" width="32" height="32" viewBox="0 0 24 24" aria-hidden="true">
       <path fill="#e5393a" d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.2l7.1-.6z"/>
     </svg>
     <h1>Новогодняя звезда</h1>
@@ -208,98 +249,107 @@
     </div>
   </section>
 
-  <section data-mode="playlist" hidden>
-    <h2>Плейлист</h2>
-    <p class="hint">Треки играют сверху вниз. Громкость выше 100% может искажать громкие места.</p>
-    <div id="tracks"></div>
-    <div class="upload">
-      <input type="file" id="file" accept=".mp3,audio/mpeg" hidden>
-      <button class="primary" id="upload-btn" disabled>Загрузить MP3</button>
-      <progress id="upload-progress" max="1" value="0" hidden></progress>
-      <span class="hint" id="storage-info"></span>
+  <details class="card" data-key="playlist" data-mode="playlist" hidden>
+    <summary><h2>Плейлист</h2><span class="sum" id="sum-playlist"></span></summary>
+    <div class="body">
+      <p class="hint">Треки играют сверху вниз. Громкость выше 100% может искажать громкие места.</p>
+      <div id="tracks"></div>
+      <div class="upload">
+        <input type="file" id="file" accept=".mp3,audio/mpeg" hidden>
+        <button class="primary" id="upload-btn" disabled>Загрузить MP3</button>
+        <progress id="upload-progress" max="1" value="0" hidden></progress>
+        <span class="hint" id="storage-info"></span>
+      </div>
     </div>
-  </section>
+  </details>
 
-  <section data-mode="radio" hidden>
-    <h2>Интернет-радио</h2>
-    <p class="hint">Нужно подключение к домашнему Wi-Fi. Подходят потоки MP3 и AAC, а также ссылки на .m3u и .pls.</p>
-    <div class="live"><span class="dot" id="radio-dot"></span><span id="radio-live">—</span></div>
-    <div id="radio-fields"></div>
-    <h3>Станции</h3>
-    <div id="stations"></div>
-    <div class="row" id="station-buttons">
-      <button id="add-station">Добавить станцию</button>
-      <button id="add-presets">Добавить станции из набора</button>
+  <details class="card" data-key="radio" data-mode="radio" hidden>
+    <summary><h2>Интернет-радио</h2><span class="sum" id="sum-radio"></span></summary>
+    <div class="body">
+      <p class="hint">Нужно подключение к домашнему Wi-Fi. Подходят потоки MP3 и AAC, а также ссылки на .m3u и .pls.</p>
+      <div class="live"><span class="dot" id="radio-dot"></span><span id="radio-live">—</span></div>
+      <div id="radio-fields"></div>
+      <h3>Станции</h3>
+      <div id="stations"></div>
+      <div class="row" id="station-buttons">
+        <button id="add-station">Добавить станцию</button>
+        <button id="add-presets">Добавить станции из набора</button>
+      </div>
     </div>
-  </section>
+  </details>
 
-  <section>
-    <h2 id="sensor-title">Датчик движения</h2>
-    <p class="hint" id="sensor-hint"></p>
-    <div class="live"><span class="dot" id="sensor-dot"></span><span id="sensor-live">—</span></div>
-    <div id="sensor"></div>
-  </section>
+  <details class="card" data-key="sensor">
+    <summary><h2>Датчик движения</h2><span class="sum" id="sum-sensor"></span></summary>
+    <div class="body">
+      <p class="hint" id="sensor-hint"></p>
+      <div class="live"><span class="dot" id="sensor-dot"></span><span id="sensor-live">—</span></div>
+      <div id="sensor"></div>
+    </div>
+  </details>
 
-  <section>
-    <h2 id="light-title">Цветомузыка</h2>
-    <p class="hint" id="light-hint"></p>
-    <div class="segmented" id="color">
-      <label><input type="radio" name="color" value="red"><span><i class="swatch" style="background:#e5393a"></i>Красный</span></label>
-      <label><input type="radio" name="color" value="green"><span><i class="swatch" style="background:#3fb67a"></i>Зелёный</span></label>
-      <label><input type="radio" name="color" value="blue"><span><i class="swatch" style="background:#3b7ddd"></i>Синий</span></label>
-      <label><input type="radio" name="color" value="rgb"><span><i class="swatch" style="background:conic-gradient(#e5393a,#3fb67a,#3b7ddd,#e5393a)"></i>RGB</span></label>
+  <details class="card" data-key="light">
+    <summary><h2>Свет</h2><span class="sum" id="sum-light"></span></summary>
+    <div class="body">
+      <p class="hint" id="light-hint"></p>
+      <div class="segmented" id="color">
+        <label><input type="radio" name="color" value="red"><span><i class="swatch" style="background:#e5393a"></i>Красный</span></label>
+        <label><input type="radio" name="color" value="green"><span><i class="swatch" style="background:#3fb67a"></i>Зелёный</span></label>
+        <label><input type="radio" name="color" value="blue"><span><i class="swatch" style="background:#3b7ddd"></i>Синий</span></label>
+        <label><input type="radio" name="color" value="rgb"><span><i class="swatch" style="background:conic-gradient(#e5393a,#3fb67a,#3b7ddd,#e5393a)"></i>RGB</span></label>
+      </div>
+      <div id="light-fields"></div>
+      <h3>Лента</h3>
+      <p class="hint">WS2812 на выводе D7. Общая для обоих режимов.</p>
+      <div id="leds"></div>
     </div>
-    <div id="light-fields"></div>
-  </section>
+  </details>
 
-  <section>
-    <h2>Трансляция с телефона</h2>
-    <p class="hint">Телефон должен быть в той же сети, что и звезда: в домашней или в сети звезды. Пока идёт трансляция, плейлист и радио молчат, а после неё продолжают (Spotify — и через 2 минуты паузы).</p>
-    <div id="cast"></div>
-  </section>
+  <details class="card" data-key="cast">
+    <summary><h2>Трансляция с телефона</h2><span class="sum" id="sum-cast"></span></summary>
+    <div class="body">
+      <p class="hint">Телефон должен быть в той же сети, что и звезда: в домашней или в сети звезды. Пока идёт трансляция, плейлист и радио молчат, а после неё продолжают (Spotify — и через 2 минуты паузы).</p>
+      <div id="cast"></div>
+    </div>
+  </details>
 
-  <section>
-    <h2>Wi-Fi</h2>
-    <p class="hint">Подключите звезду к домашней сети, чтобы слушать радио и открывать эту страницу дома по адресу star.local.</p>
-    <div class="live"><span class="dot" id="wifi-dot"></span><span id="wifi-live">—</span></div>
-    <div class="setting">
-      <label class="field">Сети рядом
-        <span class="row">
-          <select id="wifi-list"><option value="">Нажмите «Найти»</option></select>
-          <button id="wifi-scan">Найти</button>
-        </span>
-      </label>
-    </div>
-    <div class="setting">
-      <label class="field">Имя сети<input type="text" id="wifi-ssid" maxlength="32" autocomplete="off" autocapitalize="off"></label>
-    </div>
-    <div class="setting">
-      <label class="field">Пароль<input type="password" id="wifi-password" maxlength="63" autocomplete="off"></label>
-      <small>Пустой — для открытой сети. Звезда хранит пароль у себя и никому его не показывает</small>
-    </div>
-    <div class="row">
-      <button class="primary" id="wifi-connect">Подключить</button>
-      <button id="wifi-forget">Забыть сеть</button>
-    </div>
+  <details class="card" data-key="wifi">
+    <summary><h2>Wi-Fi</h2><span class="sum" id="sum-wifi"></span></summary>
+    <div class="body">
+      <p class="hint">Подключите звезду к домашней сети, чтобы слушать радио и открывать эту страницу дома по адресу star.local.</p>
+      <div class="live"><span class="dot" id="wifi-dot"></span><span id="wifi-live">—</span></div>
+      <div class="setting">
+        <label class="field">Сети рядом
+          <span class="row">
+            <select id="wifi-list"><option value="">Нажмите «Найти»</option></select>
+            <button id="wifi-scan">Найти</button>
+          </span>
+        </label>
+      </div>
+      <div class="setting">
+        <label class="field">Имя сети<input type="text" id="wifi-ssid" maxlength="32" autocomplete="off" autocapitalize="off"></label>
+      </div>
+      <div class="setting">
+        <label class="field">Пароль<input type="password" id="wifi-password" maxlength="63" autocomplete="off"></label>
+        <small>Пустой — для открытой сети. Звезда хранит пароль у себя и никому его не показывает</small>
+      </div>
+      <div class="row">
+        <button class="primary" id="wifi-connect">Подключить</button>
+        <button id="wifi-forget">Забыть сеть</button>
+      </div>
 
-    <h3>Сеть звезды</h3>
-    <p class="hint">Своя сеть звезды работает всегда, через неё открывается эта страница без домашнего Wi-Fi.</p>
-    <div class="live"><span class="dot" id="ap-dot"></span><span id="ap-live">—</span></div>
-    <div class="setting">
-      <label class="field">Новый пароль<input type="password" id="ap-password" maxlength="63" autocomplete="new-password"></label>
-      <small>От 8 до 63 символов. Телефоны, подключённые к сети звезды, отключатся: подключитесь заново с новым паролем</small>
+      <h3>Сеть звезды</h3>
+      <p class="hint">Своя сеть звезды работает всегда, через неё открывается эта страница без домашнего Wi-Fi.</p>
+      <div class="live"><span class="dot" id="ap-dot"></span><span id="ap-live">—</span></div>
+      <div class="setting">
+        <label class="field">Новый пароль<input type="password" id="ap-password" maxlength="63" autocomplete="new-password"></label>
+        <small>От 8 до 63 символов. Телефоны, подключённые к сети звезды, отключатся: подключитесь заново с новым паролем</small>
+      </div>
+      <div class="row">
+        <button class="primary" id="ap-set">Задать пароль</button>
+        <button id="ap-open">Сделать открытой</button>
+      </div>
     </div>
-    <div class="row">
-      <button class="primary" id="ap-set">Задать пароль</button>
-      <button id="ap-open">Сделать открытой</button>
-    </div>
-  </section>
-
-  <section>
-    <h2>Светодиоды</h2>
-    <p class="hint">Лента WS2812 на выводе D7.</p>
-    <div id="leds"></div>
-  </section>
+  </details>
 </main>
 
 <div id="status" class="hidden"></div>
@@ -371,6 +421,8 @@
   let lightSliders = {};
   let wifiPrefilled = false;
   let lastMotion = 0;
+  /* Short state for the section headers, from the last /api/status */
+  const live = { sensor: null, wifi: null, radio: null, cast: null };
 
   /* ---------- small helpers ---------- */
 
@@ -766,10 +818,9 @@
   /* Settings of the current mode: each mode has its own */
   function renderLight() {
     const light = settings.led[settings.mode];
-    document.getElementById('light-title').textContent =
-      settings.mode === 'radio' ? 'Цветомузыка для радио' : 'Цветомузыка для плейлиста';
     const showHint = () => {
-      document.getElementById('light-hint').textContent = LIGHT_HINTS[light.color];
+      document.getElementById('light-hint').textContent = 'Цветомузыка ' + MODE_NAMES[settings.mode] +
+        ': у каждого режима своя. ' + LIGHT_HINTS[light.color];
     };
     showHint();
     bindSegmented('color', light, 'color', showHint);
@@ -791,9 +842,8 @@
     const root = document.getElementById('sensor');
     const sensor = settings.sensor[settings.mode];
     const radio = settings.mode === 'radio';
-    document.getElementById('sensor-title').textContent =
-      radio ? 'Датчик движения для радио' : 'Датчик движения для плейлиста';
-    document.getElementById('sensor-hint').textContent = 'Радар 24 ГГц на выводах D2/D3. ' +
+    document.getElementById('sensor-hint').textContent = 'Радар 24 ГГц на выводах D2/D3. Настройки ' +
+      MODE_NAMES[settings.mode] + ': у каждого режима свои. ' +
       (radio ? 'Когда включён, после срабатывания радио играет заданное время.'
              : 'Когда включён, после срабатывания плейлист проигрывается заданное число раз.');
     root.textContent = '';
@@ -942,9 +992,91 @@
     setLive('spotify', text, dot);
   }
 
+  /* ---------- section headers ---------- */
+
+  const MODE_NAMES = { playlist: 'плейлиста', radio: 'радио' };
+  const COLOR_NAMES = { red: 'красный', green: 'зелёный', blue: 'синий', rgb: 'RGB' };
+  const OPEN_KEY = 'star.open-sections';
+  let wifiChecked = false;
+
+  /* dot: undefined for none, '' grey, 'on' red, 'idle' green, as in the .live lines */
+  function setSummary(key, text, dot) {
+    const box = document.getElementById('sum-' + key);
+    box.replaceChildren();
+    if (dot !== undefined && dot !== null) {
+      box.append(el('i', { className: 'dot' + (dot ? ' ' + dot : '') }));
+    }
+    box.append(el('span', { textContent: text }));
+  }
+
+  function updateSummaries() {
+    if (!settings) {
+      return;
+    }
+    const tracks = settings.tracks;
+    setSummary('playlist', tracks.length
+      ? 'треков: ' + tracks.length + ', включено: ' + tracks.filter(t => t.enabled).length
+      : 'треков нет');
+
+    const radio = settings.radio;
+    const station = radio.stations[radio.current];
+    setSummary('radio', station ? station.name : 'станция не выбрана', live.radio);
+
+    const sensor = settings.sensor[settings.mode];
+    if (!sensor.enabled) {
+      setSummary('sensor', 'выключен');
+    } else if (live.sensor) {
+      setSummary('sensor', live.sensor.text, live.sensor.dot);
+    } else {
+      setSummary('sensor', 'включён');
+    }
+
+    setSummary('light', COLOR_NAMES[settings.led[settings.mode].color] + ', лента ' + settings.led.count + ' шт.');
+
+    const cast = settings.cast;
+    const on = [cast.dlna && 'DLNA', cast.airplay && 'AirPlay', cast.spotify && 'Spotify'].filter(Boolean);
+    if (live.cast) {
+      setSummary('cast', live.cast.text, live.cast.dot);
+    } else {
+      setSummary('cast', on.length ? on.join(', ') : 'выключена');
+    }
+
+    setSummary('wifi', live.wifi ? live.wifi.text : '…', live.wifi && live.wifi.dot);
+  }
+
+  /* Which sections were left open: this browser only, a convenience that may be unavailable */
+  function readOpen() {
+    try {
+      return JSON.parse(localStorage.getItem(OPEN_KEY)) || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function initSections() {
+    const saved = readOpen();
+    for (const d of document.querySelectorAll('details.card')) {
+      const key = d.dataset.key;
+      /* By default the current mode's section is open: only one of the two is shown */
+      d.open = key in saved ? saved[key] : key === 'playlist' || key === 'radio';
+      /* A click on the header rather than the "toggle" event: that fires when the script
+       * opens a section too, and would store it as the visitor's choice */
+      d.querySelector('summary').addEventListener('click', () => {
+        const now = readOpen();
+        now[key] = !d.open; /* the click toggles it right after this handler */
+        try {
+          localStorage.setItem(OPEN_KEY, JSON.stringify(now));
+        } catch (e) {
+          /* private mode and the like: it is just not remembered */
+        }
+      });
+    }
+  }
+
   /* ---------- saving ---------- */
 
   function scheduleSave() {
+    updateSummaries();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(save, SAVE_DELAY_MS);
   }
@@ -1009,6 +1141,7 @@
       idle: settings.mode === 'radio' ? 'Радиостанция не выбрана' : 'Все треки выключены',
     };
     document.getElementById('now').textContent = texts[p.state] || p.state;
+    live.cast = p.state === 'cast' ? { text: 'идёт: ' + p.track, dot: 'on' } : null;
     const active = ['playing', 'pause', 'radio', 'cast'].includes(p.state);
     /* With the sensor, "start" while waiting plays right away */
     document.getElementById('btn-start').disabled = active;
@@ -1034,20 +1167,34 @@
   function showSensor(s) {
     if (!s.online) {
       setLive('sensor', 'Нет связи с датчиком. Проверьте подключение D2, D3, 3V3, GND');
+      live.sensor = { text: 'нет связи', dot: '' };
     } else if (s.target === 'none') {
       setLive('sensor', 'Никого нет', 'idle');
+      live.sensor = { text: 'никого', dot: 'idle' };
     } else {
       if (s.target === 'moving' || s.target === 'both') {
         lastMotion = Date.now();
       }
       const m = (s.distance_cm / 100).toFixed(1).replace('.', ',') + ' м';
       /* The radar measures a still target's distance too roughly to show it */
-      setLive('sensor', Date.now() - lastMotion < MOTION_HOLD_MS ? 'Движение, ' + m : 'Кто-то рядом, неподвижно', 'on');
+      const moving = Date.now() - lastMotion < MOTION_HOLD_MS;
+      setLive('sensor', moving ? 'Движение, ' + m : 'Кто-то рядом, неподвижно', 'on');
+      live.sensor = { text: moving ? 'движение, ' + m : 'кто-то рядом', dot: 'on' };
     }
   }
 
   function showWifi(w) {
     const ssid = '«' + w.ssid + '»';
+    live.wifi = {
+      connected: { text: w.ssid, dot: 'idle' },
+      connecting: { text: 'подключение…', dot: 'on' },
+      failed: { text: 'не подключается', dot: 'on' },
+    }[w.state] || { text: 'не подключена', dot: '' };
+    /* First visit, usually through the star's own network: this is what one comes for */
+    if (!wifiChecked && !('wifi' in readOpen()) && w.state !== 'connected' && !w.ssid) {
+      document.querySelector('details[data-key=wifi]').open = true;
+    }
+    wifiChecked = true;
     switch (w.state) {
       case 'connected':
         setLive('wifi', 'Подключено к ' + ssid + ', ' + w.ip + ', ' + w.hostname +
@@ -1076,6 +1223,7 @@
   }
 
   function showRadio(r) {
+    live.radio = { connecting: 'on', streaming: 'idle', error: 'on' }[r.state] || '';
     switch (r.state) {
       case 'connecting':
         setLive('radio', 'Подключение…', 'on');
@@ -1105,6 +1253,7 @@
       showWifi(st.wifi);
       showRadio(st.radio);
       showSpotify(st.spotify);
+      updateSummaries();
     } catch (e) {
       document.getElementById('now').textContent = 'Нет связи со звездой';
     }
@@ -1206,11 +1355,13 @@
     renderLeds();
     renderCast();
     applyMode();
+    updateSummaries();
     document.getElementById('upload-btn').disabled = false;
     return true;
   }
 
   async function init() {
+    initSections();
     document.getElementById('btn-start').addEventListener('click', () => control('start'));
     document.getElementById('btn-stop').addEventListener('click', () => control('stop'));
     document.getElementById('btn-next').addEventListener('click', () => control('next'));
@@ -1248,6 +1399,19 @@
   }
 
   init();
+
+  /* The way to the easter egg page: five taps on the star, each within 3 s of the last. No
+   * feedback on purpose. */
+  {
+    let taps = 0, timer = null;
+    document.getElementById('logo').addEventListener('click', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { taps = 0; }, 3000);
+      if (++taps >= 5) {
+        location.href = '/easter-egg';
+      }
+    });
+  }
 </script>
 </body>
 </html>
